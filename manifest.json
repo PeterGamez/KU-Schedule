@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KU Schedule - ตารางเรียน มก.",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "ดึงและแสดงผลตารางเรียนของนิสิตผ่านระบบ My KU แบบ Client-Side 100% (Unofficial)",
   "permissions": [
     "scripting",
@@ -10,8 +10,7 @@
   ],
   "host_permissions": [
     "https://my.ku.th/*",
-    "https://calendar.google.com/*",
-    "https://www.googleapis.com/*"
+    "https://calendar.google.com/*"
   ],
   "oauth2": {
     "client_id": "204873181745-iosj9ue4ackiau2sraf45dub5uaafv6o.apps.googleusercontent.com",
