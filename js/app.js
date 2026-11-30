@@ -427,7 +427,10 @@ async function initSchedule() {
       } catch (err) {
         console.error("Google Calendar Sync Error:", err);
         const errMsg = String(err?.message || err).toLowerCase();
-        if (
+        if (err?.code === "MISSING_SCOPES" || errMsg.includes("missing_scopes")) {
+          closeIcsModal(true);
+          showAlertKey("SYNC_GCAL_MISSING_SCOPES");
+        } else if (
           errMsg.includes("cancel") ||
           errMsg.includes("turned down") ||
           errMsg.includes("not approve") ||

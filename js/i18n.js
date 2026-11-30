@@ -112,6 +112,7 @@ const I18N = {
       SYNC_GCAL_SUCCESS: "ซิงค์ตารางเรียนเข้า Google Calendar สำเร็จ!",
       SYNC_GCAL_ERROR: "เกิดข้อผิดพลาดในการเชื่อมต่อ Google Calendar กรุณาลองใหม่อีกครั้ง",
       SYNC_GCAL_CANCELLED: "ยกเลิกการเชื่อมต่อกับ Google Account",
+      SYNC_GCAL_MISSING_SCOPES: "กรุณาอนุญาตสิทธิ์ Google Calendar ให้ครบทุกข้อเพื่อซิงค์ตารางเรียน",
     },
   },
   en: {
@@ -226,6 +227,7 @@ const I18N = {
       SYNC_GCAL_SUCCESS: "Successfully synced timetable to Google Calendar!",
       SYNC_GCAL_ERROR: "Failed to connect to Google Calendar. Please try again.",
       SYNC_GCAL_CANCELLED: "Google Account connection was cancelled.",
+      SYNC_GCAL_MISSING_SCOPES: "Please approve all required Google Calendar permissions to sync your schedule.",
     },
   },
 };

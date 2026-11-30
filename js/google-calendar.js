@@ -1,25 +1,50 @@
 // Google Calendar API Integration (OAuth2) via chrome.identity
 
-// ดึง OAuth Access Token จาก Google ผ่าน chrome.identity
+const REQUIRED_GCAL_SCOPES = [
+  "https://www.googleapis.com/auth/calendar.app.created",
+  "https://www.googleapis.com/auth/calendar.calendarlist",
+];
+
+function getRequestedGoogleScopes() {
+  const manifestScopes = typeof chrome !== "undefined" ? chrome.runtime?.getManifest?.()?.oauth2?.scopes : null;
+  return Array.isArray(manifestScopes) && manifestScopes.length > 0
+    ? manifestScopes
+    : ["openid", ...REQUIRED_GCAL_SCOPES];
+}
+
+// ดึง OAuth Access Token และสิทธิ์ที่ผู้ใช้อนุมัติจริง (grantedScopes) จาก Google ผ่าน chrome.identity
 function getGoogleAuthToken(interactive = true) {
   return new Promise((resolve, reject) => {
     if (typeof chrome === "undefined" || !chrome.identity?.getAuthToken) {
       return reject(new Error("Chrome Identity API is not available"));
     }
 
-    chrome.identity.getAuthToken({ interactive }, (token) => {
-      if (chrome.runtime.lastError) {
-        return reject(new Error(chrome.runtime.lastError.message || "Failed to get auth token"));
+    chrome.identity.getAuthToken(
+      {
+        interactive,
+        enableGranularPermissions: true,
+        scopes: getRequestedGoogleScopes(),
+      },
+      (tokenResult, grantedScopes) => {
+        if (chrome.runtime.lastError) {
+          return reject(new Error(chrome.runtime.lastError.message || "Failed to get auth token"));
+        }
+
+        const token = typeof tokenResult === "string" ? tokenResult : tokenResult?.token;
+        const resolvedScopes = Array.isArray(grantedScopes)
+          ? grantedScopes
+          : (Array.isArray(tokenResult?.grantedScopes) ? tokenResult.grantedScopes : null);
+
+        if (!token) {
+          return reject(new Error("No auth token returned"));
+        }
+        resolve({ token, grantedScopes: resolvedScopes });
       }
-      if (!token) {
-        return reject(new Error("No auth token returned"));
-      }
-      resolve(token);
-    });
+    );
   });
 }
 
-// ล้าง Token ที่แคชไว้ในกรณีที่ Token หมดอายุหรือเกิด Error 401
+// ล้าง Token ที่แคชไว้ในกรณีที่ Token หมดอายุ, ขาด Scope หรือเกิด Error 401/403
 function removeCachedAuthToken(token) {
   return new Promise((resolve) => {
     if (typeof chrome !== "undefined" && chrome.identity?.removeCachedAuthToken) {
@@ -28,6 +53,24 @@ function removeCachedAuthToken(token) {
       resolve();
     }
   });
+}
+
+// ขอ Token และบังคับตรวจสอบว่าผู้ใช้อนุมัติสิทธิ์ครบทุก Scope ที่จำเป็น
+async function getAuthorizedGoogleToken(interactive = true) {
+  const { token, grantedScopes } = await getGoogleAuthToken(interactive);
+
+  if (Array.isArray(grantedScopes)) {
+    const missingScopes = REQUIRED_GCAL_SCOPES.filter((scope) => !grantedScopes.includes(scope));
+    if (missingScopes.length > 0) {
+      await removeCachedAuthToken(token);
+      const err = new Error("MISSING_SCOPES");
+      err.code = "MISSING_SCOPES";
+      err.missingScopes = missingScopes;
+      throw err;
+    }
+  }
+
+  return token;
 }
 
 // แปลงสีที่เลือกให้เป็น Google Calendar colorId ("1"-"24") รองรับทั้งสีมาตรฐาน สีที่แคชไว้เดิม และสี Custom
@@ -71,6 +114,9 @@ async function getOrCreateSecondaryCalendar(token, title, lang = "th", selectedC
   // หากมีอยู่แล้ว ให้ลบปฏิทินเดิมออกก่อนเพื่อป้องกันปัญหากิจกรรมซ้ำซ้อน (Duplicate Events)
   try {
     const listRes = await fetch("https://www.googleapis.com/calendar/v3/users/me/calendarList", { headers });
+    if (listRes.status === 401 || listRes.status === 403) {
+      throw new Error(`Failed to list calendars: ${listRes.status} ${await listRes.text()}`);
+    }
     if (listRes.ok) {
       const data = await listRes.json();
       const existing = (data.items || []).find((cal) => cal.summary === title);
@@ -86,6 +132,9 @@ async function getOrCreateSecondaryCalendar(token, title, lang = "th", selectedC
       }
     }
   } catch (e) {
+    if (String(e).includes("401") || String(e).includes("403")) {
+      throw e;
+    }
     console.warn("Could not fetch calendar list, attempting to create new calendar:", e);
   }
 
@@ -165,14 +214,9 @@ async function syncScheduleToGoogleCalendar({
     throw new Error("NO_COURSES");
   }
 
-  // 1. ดึง OAuth Token
+  // 1. ดึง OAuth Token และตรวจสอบ Scope ที่จำเป็น
   onProgress(lang === "en" ? "Connecting to Google Account..." : "กำลังเชื่อมต่อกับ Google Account...");
-  let token;
-  try {
-    token = await getGoogleAuthToken(true);
-  } catch (err) {
-    throw err;
-  }
+  let token = await getAuthorizedGoogleToken(true);
 
   // 2. เตรียมชื่อปฏิทินตามปีและภาคการศึกษา
   const semKey = (studentInfo?.semester !== "" && studentInfo?.semester != null) ? String(studentInfo.semester) : "1";
@@ -190,8 +234,19 @@ async function syncScheduleToGoogleCalendar({
     // หาก Token หมดอายุ หรือสิทธิ์ไม่พอ (401/403) ลองเคลียร์แคชและขอ Token ใหม่ 1 ครั้ง
     if (String(err).includes("401") || String(err).includes("403")) {
       await removeCachedAuthToken(token);
-      token = await getGoogleAuthToken(true);
-      calendarId = await getOrCreateSecondaryCalendar(token, calTitle, lang, selectedColor);
+      token = await getAuthorizedGoogleToken(true);
+      try {
+        calendarId = await getOrCreateSecondaryCalendar(token, calTitle, lang, selectedColor);
+      } catch (retryErr) {
+        const retryMsg = String(retryErr?.message || retryErr).toLowerCase();
+        if (retryMsg.includes("403") && (retryMsg.includes("insufficient") || retryMsg.includes("scope"))) {
+          await removeCachedAuthToken(token);
+          const scopeErr = new Error("MISSING_SCOPES");
+          scopeErr.code = "MISSING_SCOPES";
+          throw scopeErr;
+        }
+        throw retryErr;
+      }
     } else {
       throw err;
     }
